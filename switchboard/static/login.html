@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Switchboard Sign In</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/login.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>Switchboard</strong></div>
+</header>
+<section class="login">
+  <form id="login-form" autocomplete="off">
+    <h1>Sign in</h1>
+    <p>Enter an admin client key from <code>switchboard.yml</code>. You'll stay signed in on this browser for 30 days, until you sign out, or until that key changes.</p>
+    <label for="key">Admin key</label>
+    <input id="key" type="password" spellcheck="false" autocomplete="off" required>
+    <p id="login-error" class="error" hidden></p>
+    <button type="submit" class="btn primary" id="login-btn">Sign in</button>
+  </form>
+</section>
+</body>
+</html>

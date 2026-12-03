@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Switchboard Status</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/common.js" defer></script>
+<script src="/ui/status.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>Switchboard</strong> <span id="version" class="muted"></span></div>
+  <nav class="nav" aria-label="Pages"><a href="/">Status</a><a href="/inspector">Requests</a><a href="/settings">Settings</a></nav>
+  <div class="controls">
+    <span id="conn" class="conn" title="Connection"><i></i><span>Connecting</span></span>
+    <button type="button" id="signout" class="btn ghost">Sign out</button>
+  </div>
+</header>
+<main class="page" id="page" aria-live="polite">
+  <p class="muted pad">Loading…</p>
+</main>
+</body>
+</html>

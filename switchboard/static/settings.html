@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Switchboard Settings</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/common.js" defer></script>
+<script src="/ui/settings.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>Switchboard</strong> <span id="version" class="muted"></span></div>
+  <nav class="nav" aria-label="Pages"><a href="/">Status</a><a href="/inspector">Requests</a><a href="/settings">Settings</a></nav>
+  <div class="controls">
+    <button type="button" id="signout" class="btn ghost">Sign out</button>
+  </div>
+</header>
+<main class="page settings" id="page">
+  <p class="muted pad">Loading…</p>
+</main>
+<div class="savebar" id="savebar" hidden role="region" aria-label="Unsaved changes">
+  <div class="savebar-in">
+    <div id="save-msg" class="save-msg">You have unsaved changes.</div>
+    <div class="save-actions">
+      <button type="button" class="btn" id="discard">Discard</button>
+      <button type="button" class="btn primary" id="save">Save to switchboard.yml</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

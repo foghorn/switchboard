@@ -4,10 +4,10 @@
 
 The included [`docker-compose.yml`](../docker-compose.yml) is a hardened single-container setup:
 - read-only root filesystem, all capabilities dropped, `no-new-privileges`;
-- config mounted read-only;
+- config directory mounted read-write, so the [settings page](#settings-page) can save it (add `:ro` to keep it read-only);
 - state in a named volume.
 
-The container listens on port 8000 and runs as uid 10001, so the mounted config must be readable by that uid.
+The container listens on port 8000 and runs as uid 10001, so the mounted config must be readable by that uid, and writable by it if you want to save from the settings page: `setfacl -m u:10001:rw config/switchboard.yml`, or `chown 10001`. When it can't write the file, the settings page says so and only shows the settings.
 
 Mount the config **directory**, not the file. Many editors save by writing a new file and renaming it over the old one. A single-file bind mount keeps pointing at the old file, so the live reload never sees the change.
 
@@ -76,7 +76,7 @@ clients:
     capture: true
 ```
 
-An admin key can also capture a single request with `X-Switchboard-Capture: 1`, or skip one with `0`. The [inspector page](#inspector-page) has switches for each client and one for every client at once.
+An admin key can also capture a single request with `X-Switchboard-Capture: 1`, or skip one with `0`. The [inspector page](#request-inspector) has switches for each client and one for every client at once.
 
 Each captured request is one file, `state_dir/captures/<day>/<id>.json.gz`, holding:
 
@@ -105,9 +105,9 @@ The request log's `capture` field gives the id to look up.
 
 **Privacy.** Captures contain everything the client sent and received, which may include personal or confidential data. Files are readable only by the service user (mode 0600). Capture only the clients you are debugging, and turn it off afterwards. API keys and request headers are never captured.
 
-## Inspector page
+## Web pages
 
-A live web view of the traffic, for diagnosing prompts and routing while you work on them. Turn it on in the config (applied live):
+Switchboard has three web pages on its API port, for admin keys: a status page, the request inspector and a settings page. They are off by default. Turn them on in the config (applied live):
 
 ```yaml
 server:
@@ -115,7 +115,33 @@ server:
     enabled: true
 ```
 
-Then open `http://<switchboard host>:<port>/inspector` and sign in with an admin client key. The key is kept in that browser tab only (`sessionStorage`).
+Then open `http://<switchboard host>:<port>/` and sign in with an admin client key. Switchboard then sets a session cookie that lasts 30 days, so every page and new tab stays signed in. The session ends early when you sign out, when that client's key changes, or when it is removed or stops being an admin.
+
+### Status page
+
+`/` shows:
+
+- the model chain for each route, in the order Switchboard tries it, with each block's health (healthy, not used yet, cooling down, last attempt failed, spend cap reached, disabled), detected context window, requests answered and failed in the last hour, and spend against its cap;
+- requests in progress right now, linked to the inspector;
+- what is being logged: request-log and capture retention, and the capture switches (the same ones as on the inspector);
+- clients, with their role, capture state, requests in the last hour and last request;
+- uptime, totals, and whether the last config reload worked.
+
+### Settings page
+
+`/settings` edits `switchboard.yml`:
+
+- **Models:** add, remove, reorder (▲ ▼), enable or disable blocks, and edit every block setting: connection, context window, timeouts, cooldown, failover on 400, pricing and spend cap, overrides, defaults, dropped parameters and headers. **Test connection** checks a block as it is on the page, saved or not, and reports its context window. Routes can be added, removed and renamed too.
+- **Clients:** add (with a generated key), remove, rename, change keys, and set admin and capture.
+- **Server:** the `server` settings, including log retention and these pages.
+
+Keys and other secrets are never sent to the browser: the page shows "stored", and you can replace one with a new value or a `${VAR}` reference. `${VAR}` references are shown as written.
+
+On **Save**, Switchboard checks the whole config first; if anything is wrong, it lists the problems and writes nothing. Otherwise it copies the current file to `state_dir/config-backups/` (the last 20 are kept), writes the new one in place keeping comments and layout (a comment above a block moves with the block), and reloads. If the file changed since the page loaded it, the save is refused so nothing is overwritten. The last admin client can't be removed. Turning off `server.inspector.enabled` takes the pages down as soon as you save.
+
+### Request inspector
+
+`/inspector` is a live view of the traffic, for diagnosing prompts and routing while you work on them.
 
 ![The inspector page: a list of requests on the left; on the right, one request's status, timing and token counts, a bar showing time spent waiting for the first token versus answering, and its prompt broken down, with tool definitions taking 91% and grouped by MCP server](images/inspector.png)
 
@@ -171,7 +197,7 @@ curl -s http://localhost:8000/v1/chat/completions \
 
 ## Changing config
 
-Edit the file. Within 5 seconds the log shows `config reloaded (file changed)`, or the reason the edit was rejected, in which case the old config stays active. `docker kill -s HUP <container>` reloads at once.
+Use the [settings page](#settings-page), or edit the file. A save from the page applies at once. After a hand edit, within 5 seconds the log shows `config reloaded (file changed)`, or the reason the edit was rejected, in which case the old config stays active. `docker kill -s HUP <container>` reloads at once.
 
 Block state (cooldown, counts, spend, detected context) is keyed by block `id`. Renaming a block starts it fresh, and its spend for the day starts over.
 
@@ -184,5 +210,5 @@ Block state (cooldown, counts, spend, detected context) is keyed by block `id`. 
   - Upstream keys never leave the gateway. Clients only ever see their own Switchboard key.
 - **Config file:** it holds client keys and possibly upstream keys. Keep it out of version control (the repository's `.gitignore` already does), or keep only `${VARS}` in it and supply the values through the environment.
 - **Captures:** when [capture](#capturing-prompts) is on, `state_dir/captures/` holds full prompts and responses. Treat the state volume as sensitive and back it up or share it accordingly. Request headers and API keys are never captured.
-- **Inspector page:** when enabled, `/inspector` serves only static files without a key; all data and the capture switches need an admin key, sent as a bearer token (no cookies). The page shows captured prompts, so it is as sensitive as the captures themselves. It sends a strict Content-Security-Policy and renders every captured value as text.
+- **Web pages:** when enabled, the pages need an admin key; without a session they show only the sign-in form, and their scripts and stylesheet are the only files served without one. The session cookie is signed with a secret in `state_dir/session.key`, and is `HttpOnly` and `SameSite=Strict` (and `Secure` behind HTTPS, as reported by `X-Forwarded-Proto`). Requests that change something with the cookie must also carry an `X-Switchboard-UI: 1` header, which a cross-site form can't send. Scripts can still send the admin key as a bearer token instead. The pages show captured prompts and can rewrite the config, so treat an admin key as you would the config file. They send a strict Content-Security-Policy and render every value as text.
 - **Unauthenticated access:** `/health` is the only endpoint open without a key. It reveals the version and the advertised context window.

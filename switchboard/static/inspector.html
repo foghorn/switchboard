@@ -4,14 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Switchboard Inspector</title>
-<link rel="stylesheet" href="/inspector/app.css">
-<script src="/inspector/app.js" defer></script>
+<title>Switchboard Requests</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/common.js" defer></script>
+<script src="/ui/inspector.js" defer></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><strong>Switchboard Inspector</strong> <span id="version" class="muted"></span></div>
-  <div class="controls" id="controls" hidden>
+  <div class="brand"><strong>Switchboard</strong> <span id="version" class="muted"></span></div>
+  <nav class="nav" aria-label="Pages"><a href="/">Status</a><a href="/inspector">Requests</a><a href="/settings">Settings</a></nav>
+  <div class="controls" id="controls">
     <label class="field">Client
       <select id="client-filter"><option value="">All clients</option></select>
     </label>
@@ -35,18 +37,7 @@
   </div>
 </section>
 
-<section id="login" class="login" hidden>
-  <form id="login-form" autocomplete="off">
-    <h1>Sign in</h1>
-    <p>Enter an admin client key from <code>switchboard.yml</code>. It stays in this browser tab only and is cleared when you close the tab.</p>
-    <label for="key">Admin key</label>
-    <input id="key" type="password" spellcheck="false" autocomplete="off" required>
-    <p id="login-error" class="error" hidden></p>
-    <button type="submit" class="btn primary">Open the inspector</button>
-  </form>
-</section>
-
-<main id="app" class="app" hidden>
+<main id="app" class="app">
   <aside class="list" aria-label="Requests">
     <div id="active-wrap" hidden>
       <h2 class="eyebrow">In progress</h2>

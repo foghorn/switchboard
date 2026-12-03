@@ -8,9 +8,7 @@ never reveals more than the capture settings already keep on disk.
 from __future__ import annotations
 
 import asyncio
-import hmac
 import time
-from importlib import resources
 from typing import Any
 
 from starlette.requests import Request
@@ -21,10 +19,8 @@ from . import __version__
 from .anatomy import analyze, response_view
 from .capture import Reader
 from .engine import Engine
+from .webauth import auth_for
 
-_STATIC = {"": ("inspector.html", "text/html; charset=utf-8"),
-           "app.js": ("inspector.js", "text/javascript; charset=utf-8"),
-           "app.css": ("inspector.css", "text/css; charset=utf-8")}
 _SECURITY = {
     "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -43,40 +39,8 @@ def _public(live: dict) -> dict:
 
 
 def inspector_routes(engine: Engine) -> list[Route]:
-    static: dict[str, bytes] = {}
-
-    def enabled() -> bool:
-        return engine.cfg.server.inspector.enabled
-
-    def not_found() -> Response:
-        return Response("Not Found", status_code=404, media_type="text/plain")
-
     def check(request: Request) -> Response | None:
-        if not enabled():
-            return not_found()
-        auth = request.headers.get("authorization", "")
-        token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-api-key", "")
-        client = None
-        for c in engine.cfg.clients:
-            if token and hmac.compare_digest(c.key.encode(), token.encode()):
-                client = c
-        if client is None:
-            return JSONResponse({"error": "Enter an admin key."}, status_code=401, headers=_SECURITY)
-        if not client.admin:
-            return JSONResponse({"error": "That key works, but it isn't an admin key."}, status_code=403,
-                                headers=_SECURITY)
-        return None
-
-    async def page(request: Request) -> Response:
-        if not enabled():
-            return not_found()
-        name = request.path_params.get("file", "")
-        if name not in _STATIC:
-            return not_found()
-        fname, ctype = _STATIC[name]
-        if fname not in static:
-            static[fname] = resources.files("switchboard").joinpath("static", fname).read_bytes()
-        return Response(static[fname], media_type=ctype, headers=_SECURITY)
+        return guard(engine, request)
 
     async def feed(request: Request) -> Response:
         if denied := check(request):
@@ -187,9 +151,7 @@ def inspector_routes(engine: Engine) -> list[Route]:
                             headers=_SECURITY)
 
     return [
-        Route("/inspector", page),
         Route("/inspector/api/capture", set_capture, methods=["POST"]),
-        Route("/inspector/{file}", page),
         Route("/inspector/api/feed", feed),
         Route("/inspector/api/request/{rid}", detail),
         Route("/inspector/api/request/{rid}/raw", raw),
@@ -199,3 +161,14 @@ def inspector_routes(engine: Engine) -> list[Route]:
 def _load_capture(engine: Engine, ref: str) -> dict | None:
     engine.captures.flush()  # the file is written on a background thread
     return Reader(engine.captures.root).resolve(ref)
+
+
+def guard(engine: Engine, request: Request) -> Response | None:
+    """None when an admin is asking (by session cookie or key), else the error response."""
+    if not engine.cfg.server.inspector.enabled:
+        return Response("Not Found", status_code=404, media_type="text/plain")
+    client, _, problem = auth_for(engine).who(request)
+    if client is not None:
+        return None
+    status = 403 if problem and ("isn't an admin" in problem or "didn't come" in problem) else 401
+    return JSONResponse({"error": problem}, status_code=status, headers=_SECURITY)

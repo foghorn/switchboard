@@ -936,17 +936,205 @@ def test_inspector_off_by_default_and_admin_only(tmp_path):
     fake = Fake()
     tc, eng = _insp_client(tmp_path, fake, enabled=False)
     with tc:
-        for path in ("/inspector", "/inspector/app.js", "/inspector/api/feed"):
+        for path in ("/", "/inspector", "/settings", "/ui/app.css", "/inspector/api/feed", "/ui/api/status"):
             assert tc.get(path, headers=AH).status_code == 404
         eng.cfg.server.inspector.enabled = True  # what a config reload does
         page = tc.get("/inspector")
-        assert page.status_code == 200 and "Switchboard Inspector" in page.text
+        assert page.status_code == 200 and "Sign in" in page.text  # no session: the sign-in form
         assert "script-src 'self'" in page.headers["content-security-policy"]
-        assert tc.get("/inspector/app.js").status_code == 200
-        assert tc.get("/inspector/../app.py").status_code == 404
+        assert tc.get("/ui/inspector.js").status_code == 200
+        assert tc.get("/ui/../app.py").status_code == 404
+        assert tc.get("/ui/nope.js").status_code == 404
         assert tc.get("/inspector/api/feed").status_code == 401
         assert tc.get("/inspector/api/feed", headers=H).status_code == 403
         assert tc.get("/inspector/api/feed", headers=AH).status_code == 200
+
+
+def _signed_in(tc):
+    r = tc.post("/ui/api/login", json={"key": ADMIN})
+    assert r.status_code == 200 and r.json()["client"] == "admin"
+    return r
+
+
+def test_web_login_cookie(tmp_path):
+    fake = Fake()
+    tc, eng = _insp_client(tmp_path, fake)
+    with tc:
+        assert tc.post("/ui/api/login", json={"key": KEY}).status_code == 401  # not an admin
+        assert tc.post("/ui/api/login", json={"key": "wrong-key-wrong-key"}).status_code == 401
+        r = _signed_in(tc)
+        sc = r.headers["set-cookie"]
+        assert "HttpOnly" in sc and "SameSite=Strict" in sc and "Max-Age=2592000" in sc and "Secure" not in sc
+        page = tc.get("/settings")
+        assert "Switchboard Settings" in page.text
+        assert tc.get("/ui/api/status").status_code == 200
+        # Changes need the page's header as well as the cookie.
+        assert tc.post("/inspector/api/capture", json={"client": "tester", "on": True}).status_code == 403
+        assert tc.post("/inspector/api/capture", json={"client": "tester", "on": True},
+                       headers={"x-switchboard-ui": "1"}).status_code == 200
+        # A tampered cookie is ignored.
+        good = tc.cookies.get("switchboard_session")
+        tc.cookies.set("switchboard_session", good[:-2] + ("AA" if not good.endswith("AA") else "BB"))
+        assert tc.get("/ui/api/status").status_code == 401
+        tc.cookies.set("switchboard_session", good)
+        assert tc.get("/ui/api/status").status_code == 200
+        # Changing the admin key ends the session; so does losing admin.
+        eng.cfg.clients[1].key = "a-brand-new-admin-key-123"
+        assert tc.get("/ui/api/status").status_code == 401
+        eng.cfg.clients[1].key = ADMIN
+        assert tc.get("/ui/api/status").status_code == 200
+        r = tc.post("/ui/api/logout", json={}, headers={"x-switchboard-ui": "1"})
+        assert "Max-Age=0" in r.headers["set-cookie"]
+        tc.cookies.clear()
+        assert tc.get("/ui/api/status").status_code == 401
+    # Sessions survive a restart: the signing secret is kept in the state folder.
+    assert (tmp_path / "state" / "session.key").stat().st_mode & 0o777 == 0o600
+
+
+def test_web_status(tmp_path):
+    fake = Fake()
+    fake.on("gpu-box", lambda req, body: httpx.Response(200, json=oa_resp()))
+    tc, eng = _insp_client(tmp_path, fake)
+    with tc:
+        tc.post("/v1/chat/completions", json=CHAT, headers=H)
+        d = tc.get("/ui/api/status", headers=AH).json()
+        assert d["you"] == "admin" and d["totals"]["requests_1h"] == 1
+        b = d["routes"][0]["blocks"][0]
+        assert (b["position"], b["id"], b["health"], b["served_1h"], b["host"]) == (1, "local", "ok", 1, "gpu-box")
+        assert {c["name"]: c["requests_1h"] for c in d["clients"]} == {"tester": 1, "admin": 0}
+        assert d["config"]["writable"] is False  # started without a file
+        assert "api_key" not in json.dumps(d) and "k" not in [v for v in b.values() if isinstance(v, str)]
+
+
+CONFIG_YML = """\
+# Switchboard test config
+server:
+  state_dir: {state}
+  probe_interval: 3600
+  inspector:
+    enabled: true
+
+clients:
+  - name: tester
+    key: {key}
+  - name: admin
+    key: {admin}
+    admin: true
+
+routes:
+  - name: gateway
+    blocks:
+      # 1 ── the local box
+      - id: local
+        provider: openai
+        base_url: http://gpu-box/v1
+        api_key: ${{LOCAL_KEY}}
+        model: local-model
+        max_context_tokens: null
+
+      # 2 ── the cloud
+      - id: haiku
+        provider: anthropic
+        base_url: https://api.anthropic.com
+        api_key: secret-anthropic-key  # paid
+        model: claude-haiku-5-5
+        max_context_tokens: null
+"""
+
+
+def _file_client(tmp_path, monkeypatch, fake=None):
+    monkeypatch.setenv("LOCAL_KEY", "env-local-key")
+    path = tmp_path / "switchboard.yml"
+    path.write_text(CONFIG_YML.format(state=tmp_path / "state", key=KEY, admin=ADMIN))
+    eng = Engine(load_config(str(path)), config_path=str(path), transport=httpx.MockTransport(fake or Fake()))
+    return TestClient(create_app(eng)), eng, path
+
+
+def test_web_config_masks_and_saves_with_comments(tmp_path, monkeypatch):
+    tc, eng, path = _file_client(tmp_path, monkeypatch)
+    with tc:
+        d = tc.get("/ui/api/config", headers=AH).json()
+        assert d["writable"] and d["path"] == str(path)
+        text = json.dumps(d["config"])
+        assert "secret-anthropic-key" not in text and ADMIN not in text and KEY not in text
+        blocks = d["config"]["routes"][0]["blocks"]
+        assert blocks[0]["api_key"] == "${LOCAL_KEY}"  # a variable reference isn't a secret
+        assert "$secret" in blocks[1]["api_key"]
+        # Saving it unchanged writes nothing.
+        r = tc.put("/ui/api/config", json={"version": d["version"], "config": d["config"]}, headers=AH)
+        assert r.status_code == 200 and r.json()["changed"] is False
+        # Swap the two blocks and rename one.
+        cfg = d["config"]
+        cfg["routes"][0]["blocks"].reverse()
+        cfg["routes"][0]["blocks"][0]["id"] = "cloud"
+        r = tc.put("/ui/api/config", json={"version": d["version"], "config": cfg}, headers=AH)
+        assert r.status_code == 200, r.text
+        assert r.json()["changed"] and r.json()["reloaded"] and not r.json()["signed_out"]
+        assert [b.id for b in eng.cfg.routes[0].blocks] == ["cloud", "local"]
+        out = path.read_text()
+        assert out.startswith("# Switchboard test config")
+        assert out.index("# 2 ── the cloud") < out.index("id: cloud") < out.index("# 1 ── the local box") < out.index("id: local")
+        assert "api_key: secret-anthropic-key  # paid" in out and "${LOCAL_KEY}" in out
+        assert len(list((tmp_path / "state" / "config-backups").iterdir())) == 1
+        # The old version is now stale.
+        r = tc.put("/ui/api/config", json={"version": d["version"], "config": cfg}, headers=AH)
+        assert r.status_code == 409
+
+
+def test_web_config_rejects_bad_saves(tmp_path, monkeypatch):
+    tc, eng, path = _file_client(tmp_path, monkeypatch)
+    before = path.read_text()
+    with tc:
+        d = tc.get("/ui/api/config", headers=AH).json()
+        bad = json.loads(json.dumps(d["config"]))
+        bad["routes"][0]["blocks"][0]["provider"] = "nope"
+        r = tc.put("/ui/api/config", json={"version": d["version"], "config": bad}, headers=AH)
+        assert r.status_code == 400 and r.json()["problems"]
+        no_admin = json.loads(json.dumps(d["config"]))
+        no_admin["clients"][1]["admin"] = False
+        r = tc.put("/ui/api/config", json={"version": d["version"], "config": no_admin}, headers=AH)
+        assert r.status_code == 400 and "admin" in r.json()["error"]
+        # A cookie session needs the page header to save.
+        _signed_in(tc)
+        assert tc.put("/ui/api/config", json={"version": d["version"], "config": d["config"]}).status_code == 403
+        assert tc.put("/ui/api/config", json=d, headers=H).status_code == 403  # not an admin key
+    assert path.read_text() == before
+
+
+def test_web_config_key_change_signs_out(tmp_path, monkeypatch):
+    tc, eng, path = _file_client(tmp_path, monkeypatch)
+    with tc:
+        _signed_in(tc)
+        ui = {"x-switchboard-ui": "1"}
+        d = tc.get("/ui/api/config").json()
+        d["config"]["clients"][1]["key"] = "replacement-admin-key-000"
+        d["config"]["clients"].append({"name": "new-app", "key": "new-app-key-0000000000"})
+        r = tc.put("/ui/api/config", json=d, headers=ui)
+        assert r.status_code == 200 and r.json()["signed_out"] is True
+        assert [c.name for c in eng.cfg.clients] == ["tester", "admin", "new-app"]
+        assert tc.get("/ui/api/status").status_code == 401
+        assert "replacement-admin-key-000" in path.read_text()
+
+
+def test_web_test_block(tmp_path, monkeypatch):
+    fake = Fake()
+    fake.gets[("gpu-box", "/v1/models")] = {"data": [{"id": "local-model", "context_length": 32768}]}
+    seen = []
+
+    async def recording(req):
+        seen.append(req.headers.get("authorization"))
+        return await fake(req)
+
+    tc, eng, path = _file_client(tmp_path, monkeypatch, recording)
+    with tc:
+        d = tc.get("/ui/api/config", headers=AH).json()
+        b = d["config"]["routes"][0]["blocks"][0]
+        r = tc.post("/ui/api/test-block", json={"block": b}, headers=AH).json()
+        assert r["ok"] is True and r["context_tokens"] == 32768, r
+        assert "Bearer env-local-key" in seen  # the stored ${LOCAL_KEY}, resolved on the server
+        b2 = dict(b, base_url="not a url", provider="nope")
+        r = tc.post("/ui/api/test-block", json={"block": b2}, headers=AH).json()
+        assert r["ok"] is False and "provider" in r["error"]
 
 
 def test_inspector_feed_and_uncaptured_detail(tmp_path):

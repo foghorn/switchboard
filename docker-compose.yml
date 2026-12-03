@@ -21,7 +21,11 @@ services:
     volumes:
       # The directory (not the file) is mounted so editors that replace the file
       # still trigger the live reload. ",z" relabels for SELinux; harmless elsewhere.
-      - ./config:/config:ro,z
+      # Writable so the settings page can save switchboard.yml; the container runs
+      # as uid 10001, so give it write access to that file:
+      #   setfacl -m u:10001:rw config/switchboard.yml
+      # Add ":ro" to keep the file read-only (the settings page then only shows it).
+      - ./config:/config:z
       - switchboard_state:/state
     read_only: true
     tmpfs:

@@ -21,6 +21,7 @@ from . import __version__
 from .config import Client, Config, ConfigError, load_config
 from .engine import Engine, error_response
 from .inspector import inspector_routes
+from .web import web_routes
 
 log = logging.getLogger("switchboard")
 
@@ -170,6 +171,7 @@ def create_app(engine: Engine) -> Starlette:
         Route("/models", models),
         Route("/v1/models/{model:path}", model_one),
         *inspector_routes(engine),
+        *web_routes(engine, lambda why: _reload(engine, why)),
     ]
 
     @contextlib.asynccontextmanager
@@ -221,29 +223,34 @@ async def _until_disconnect(request: Request, work: Any) -> Response:
     return task.result()
 
 
-def _reload(engine: Engine, why: str) -> None:
+def _reload(engine: Engine, why: str) -> bool:
+    with contextlib.suppress(OSError):
+        engine.config_mtime = os.stat(engine.config_path).st_mtime
     try:
         new: Config = load_config(engine.config_path)
     except ConfigError as e:
         log.error("config reload (%s) failed, keeping the old config: %s", why, e)
-        return
+        engine.last_reload = {"at": time.time(), "why": why, "ok": False, "error": str(e)}
+        return False
     engine.cfg = new
-    asyncio.get_running_loop().create_task(engine.refresh_contexts())
+    with contextlib.suppress(RuntimeError):
+        asyncio.get_running_loop().create_task(engine.refresh_contexts())
     log.info("config reloaded (%s): %d route(s), %d block(s)", why, len(new.routes), len(new.all_blocks()))
+    engine.last_reload = {"at": time.time(), "why": why, "ok": True, "error": None}
+    return True
 
 
 async def _watch_config(engine: Engine) -> None:
     path = engine.config_path
     try:
-        last = os.stat(path).st_mtime
+        engine.config_mtime = os.stat(path).st_mtime
     except OSError:
-        last = 0.0
+        engine.config_mtime = 0.0
     while True:
         await asyncio.sleep(5)
         try:
             m = os.stat(path).st_mtime
         except OSError:
             continue
-        if m != last:
-            last = m
+        if m != engine.config_mtime:  # a save from the settings page has already reloaded
             _reload(engine, "file changed")

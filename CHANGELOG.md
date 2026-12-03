@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 (2026-12-03)
+
+- Status page at `/`: the model chain for each route in the order it is tried, each block's health, context window, last-hour answers and failures and spend against its cap; requests in progress; what is being logged, with the capture switches; clients and their last request; whether the last config reload worked.
+- Settings page at `/settings` that edits `switchboard.yml`: add, remove, reorder, enable and disable models and routes, edit every block setting, test a block's connection before saving, manage clients and keys, and change server settings. Saves are validated first, back up the old file to `state_dir/config-backups/` (20 kept), keep comments and layout, refuse to overwrite a file changed since the page loaded it, and apply at once. Secrets never reach the browser.
+- Sign-in sets a 30-day session cookie (signed with `state_dir/session.key`), so every page stays signed in. It ends on sign-out or when the client's key changes or it loses admin. Changes made with the cookie need the `X-Switchboard-UI: 1` header.
+- The pages share a header with navigation; the inspector's sign-in moved to the shared sign-in form (it used to keep the key in `sessionStorage`).
+- The example compose file mounts the config directory read-write so the settings page can save; add `:ro` to keep it read-only.
+- New dependency: ruamel.yaml.
+
 ## 0.5.2 (2026-11-28)
 
 - Raw JSON buttons are grouped into Request and Response. The one being shown stays highlighted, and pressing it again hides the JSON.

@@ -34,8 +34,8 @@ A typical chain is "use my local model, fall back to a second local box, and onl
   - A `check` command validates the config and probes every upstream before deploy.
   - One JSON log line per request, without prompts or responses, kept for 7 days by default.
   - Opt-in prompt capture per client: the exact request, what each upstream was sent after translation, and the full response, with conversation turns deduplicated on disk.
-  - An optional [inspector web page](docs/operations.md#inspector-page): live requests, which block answered and where the time went, each captured prompt broken into system prompt, tools, documents and conversation, each captured response broken into thinking, answer and tool calls with when each was produced, and capture switches per client.
-- **Small.** Python on Starlette, uvicorn, httpx, pydantic and PyYAML; no provider SDKs; one container with a read-only root filesystem.
+  - Optional [web pages](docs/operations.md#web-pages), behind an admin key with a 30-day session: a status page (the model chain in order with each block's health, what's running now, what's being logged), a settings page that edits `switchboard.yml` in place (add, remove and reorder models, clients and server settings, with validation, backups and comments kept), and a request inspector: live requests, which block answered and where the time went, each captured prompt broken into system prompt, tools, documents and conversation, each captured response broken into thinking, answer and tool calls with when each was produced, and capture switches per client.
+- **Small.** Python on Starlette, uvicorn, httpx, pydantic and PyYAML (ruamel.yaml for comment-preserving saves); no provider SDKs; one container with a read-only root filesystem.
 
 ![The inspector page: a list of requests on the left; on the right, one request's status, timing and token counts, a bar showing time spent waiting for the first token versus answering, and its prompt broken down, with tool definitions taking 91% and grouped by MCP server](docs/images/inspector.png)
 
@@ -70,6 +70,8 @@ curl http://localhost:8000/v1/chat/completions \
 ```
 
 This works the same for any tool that lets you set an OpenAI- or Anthropic-compatible base URL (chat UIs, editors, agent frameworks).
+
+For the [web pages](docs/operations.md#web-pages), set `server.inspector.enabled: true`, open `http://localhost:8000/` and sign in with an admin client key. To save settings from the page, let the container's user write the config: `setfacl -m u:10001:rw config/switchboard.yml`.
 
 Without Docker:
 
@@ -111,7 +113,7 @@ routes:
 | [Configuration reference](docs/configuration.md) | Every setting, its default, and the `${VAR}` and live-reload rules |
 | [Failover behavior](docs/failover.md) | What triggers failover, timeouts, streaming commit, cooldown, spend caps, context windows |
 | [API and compatibility](docs/api.md) | Endpoints, authentication, the translation matrix, known limitations |
-| [Operations](docs/operations.md) | Deployment, `check`, logs, prompt capture, the inspector page, `/status`, forcing a block, security notes |
+| [Operations](docs/operations.md) | Deployment, `check`, logs, prompt capture, the web pages, `/status`, forcing a block, security notes |
 
 ## Development
 

@@ -2,7 +2,7 @@
 
 ## Authentication
 
-Every endpoint except `/health` and the inspector page's static files needs a client key from the config's `clients` list, sent either way:
+Every endpoint except `/health` and the web pages' static files needs a client key from the config's `clients` list, sent either way:
 
 ```
 Authorization: Bearer <key>
@@ -22,7 +22,12 @@ Both headers work on every endpoint, so OpenAI SDKs (which send Bearer) and Anth
 | GET | `/v1/models/{name}` | One route. |
 | GET | `/props` | llama.cpp-style: `default_generation_settings.n_ctx` for the first route, for tools that read the window from there. |
 | GET | `/health` | Unauthenticated liveness check. Includes `max_context` for the first route. |
-| GET | `/inspector` | The [inspector page](operations.md#inspector-page), when `server.inspector.enabled` is true (404 otherwise). The page and its script and stylesheet need no key; its JSON API under `/inspector/api/` (including `POST /inspector/api/capture` for the capture switches) needs an admin key. |
+| GET | `/`, `/inspector`, `/settings` | The [web pages](operations.md#web-pages), when `server.inspector.enabled` is true (404 otherwise, as for every path below). Without a session they show the sign-in form. Scripts and the stylesheet are under `/ui/`, without a key. |
+| POST | `/ui/api/login`, `/ui/api/logout` | `{"key": "<admin key>"}` sets the 30-day session cookie; logout clears it. |
+| GET | `/ui/api/status` | Admin. What the status page shows: routes and blocks in order with health and last-hour counts, requests in progress, clients, logging settings, last config reload. |
+| GET, PUT | `/ui/api/config` | Admin. The config as JSON with secrets masked as `{"$secret": "<token>"}`, plus a `version`. PUT `{"version", "config"}` validates, backs up, writes and reloads; 400 with `problems` if invalid, 409 if the file changed since `version`. Send masked secrets back unchanged to keep them. |
+| POST | `/ui/api/test-block` | Admin. `{"block": {...}}`: probes that block (masked secrets allowed) and returns `ok`, `error`, `ms` and the detected context window. |
+| GET, POST | `/inspector/api/...` | Admin. The inspector's data, and `POST /inspector/api/capture` for the capture switches. |
 | GET | `/status` | Per-route and per-block health, cooldown, last error, counts, detected context window and its source, and today's spend. Upstream URLs and models are shown only to admin clients. |
 
 ### Request headers Switchboard reads
@@ -30,6 +35,7 @@ Both headers work on every endpoint, so OpenAI SDKs (which send Bearer) and Anth
 | Header | Effect |
 |---|---|
 | `X-Switchboard-Force: <block id>` | Admin keys only. Try exactly this block, ignoring cooldown, spend cap and size checks. |
+| `X-Switchboard-UI: 1` | Required on page API requests that change something when signed in with the session cookie (not with a bearer key). |
 | `X-Switchboard-Capture: 1` or `0` | Admin keys only. Capture this request, or don't, whatever the client's `capture` setting. See [capturing prompts](operations.md#capturing-prompts). |
 
 ### Response headers

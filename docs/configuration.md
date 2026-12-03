@@ -31,7 +31,7 @@ routes:  [...]   # required, at least one
 | `request_log.retention_days` | `7` | Lines of [`requests.jsonl`](operations.md#request-log) older than this many days are deleted, at startup and then hourly. Fractions work (`0.5` is 12 hours). |
 | `capture.retention_days` | `7` | [Captures](operations.md#capturing-prompts) older than this many days are deleted. |
 | `capture.max_mb` | `1024` | When captures take more than this, the oldest days are deleted. If today's captures alone are over it, capturing pauses until they aren't. |
-| `inspector.enabled` | `false` | Serve the [inspector page](operations.md#inspector-page) at `/inspector` on the API port, for admin keys. Applied live. |
+| `inspector.enabled` | `false` | Serve the [web pages](operations.md#web-pages) (status at `/`, the request inspector at `/inspector`, settings at `/settings`) on the API port, for admin keys. Applied live. |
 | `inspector.history` | `500` | Finished requests the inspector keeps in memory (refilled from `requests.jsonl` on start). Takes effect on restart. |
 
 ## `clients`

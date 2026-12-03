@@ -153,6 +153,9 @@ class Engine:
                  transport: httpx.AsyncBaseTransport | None = None):
         self.cfg = cfg
         self.config_path = config_path
+        self.started = time.time()
+        self.config_mtime = 0.0
+        self.last_reload: dict | None = None  # set by app._reload
         self.state = StateStore(Path(cfg.server.state_dir))
         self.state.prune_requests(cfg.server.request_log.retention_days)
         self.captures = CaptureStore(Path(cfg.server.state_dir) / "captures", lambda: self.cfg.server.capture)

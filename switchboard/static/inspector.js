@@ -4,41 +4,11 @@
 
 const POLL_MS = 2000;
 const KEEP = 2000;
-const KEY = "switchboard-inspector-key";
 
 const S = {
-  key: null, seq: 0, entries: [], active: [], clients: [], blocks: [],
+  seq: 0, entries: [], active: [], clients: [], blocks: [],
   selected: null, detail: null, paused: false, timer: null, filterClient: "", capturedOnly: false,
 };
-
-const $ = (id) => document.getElementById(id);
-
-function h(tag, attrs, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === "class") el.className = v;
-    else if (k === "style") el.style.cssText = v;  // CSSOM, which the page's CSP allows (style attributes it blocks)
-    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const kid of kids.flat()) {
-    if (kid === null || kid === undefined || kid === false) continue;
-    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
-  }
-  return el;
-}
-
-const fmtInt = (n) => (n === null || n === undefined ? "–" : Math.round(n).toLocaleString());
-function fmtMs(ms) {
-  if (ms === null || ms === undefined) return "–";
-  if (ms < 1000) return `${ms} ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)} s`;
-  return `${Math.floor(s / 60)} m ${Math.round(s % 60)} s`;
-}
-const fmtTime = (ts) => (ts ? ts.slice(11, 19) : "");
-const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "");
 
 function statusPill(e) {
   const s = e.status;
@@ -47,61 +17,18 @@ function statusPill(e) {
   return h("span", { class: "pill bad" }, String(s ?? "?"));
 }
 
-// --- auth -----------------------------------------------------------------
+// --- start -------------------------------------------------------------------
 
-function loadKey() {
-  try { return sessionStorage.getItem(KEY); } catch { return null; }
-}
-function saveKey(k) {
-  try { if (k) sessionStorage.setItem(KEY, k); else sessionStorage.removeItem(KEY); } catch { /* private mode */ }
-}
-
-async function api(path, payload) {
-  const opts = { headers: { authorization: `Bearer ${S.key}` }, cache: "no-store" };
-  if (payload !== undefined) {
-    opts.method = "POST";
-    opts.headers["content-type"] = "application/json";
-    opts.body = JSON.stringify(payload);
-  }
-  const r = await fetch(path, opts);
-  let body = null;
-  try { body = await r.json(); } catch { /* empty */ }
-  if (!r.ok) {
-    const err = new Error((body && body.error) || `HTTP ${r.status}`);
-    err.status = r.status;
-    throw err;
-  }
-  return body;
-}
-
-function showLogin(message) {
-  stopPolling();
-  $("app").hidden = true;
-  $("controls").hidden = true;
-  $("capture-panel").hidden = true;
-  $("login").hidden = false;
-  $("login-error").hidden = !message;
-  $("login-error").textContent = message || "";
-  $("key").focus();
-}
-
-async function signIn(key) {
-  S.key = key;
+async function start() {
   try {
     const data = await api("/inspector/api/feed?after=0");
-    saveKey(key);
-    $("login").hidden = true;
-    $("app").hidden = false;
-    $("controls").hidden = false;
     S.seq = 0; S.entries = [];
     ingest(data);
     startPolling();
     const fromHash = decodeURIComponent(location.hash.slice(1));
     if (fromHash) select(fromHash);
   } catch (e) {
-    S.key = null;
-    saveKey(null);
-    showLogin(e.status === 401 || e.status === 403 ? e.message : `Couldn't reach Switchboard: ${e.message}`);
+    setConn("down", `Can't reach Switchboard: ${e.message}`);
   }
 }
 
@@ -143,7 +70,6 @@ async function poll() {
     ingest(await api(`/inspector/api/feed?after=${S.seq}`));
     setConn("live", "Live");
   } catch (e) {
-    if (e.status === 401 || e.status === 403) { saveKey(null); showLogin(e.message); return; }
     if (e.status === 404) { setConn("down", "Inspector turned off"); return; }
     setConn("down", "Can't reach Switchboard");
   }
@@ -591,8 +517,6 @@ function rawSection(e, d) {
 // --- wiring -----------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", () => {
-  $("login-form").addEventListener("submit", (ev) => { ev.preventDefault(); signIn($("key").value.trim()); });
-  $("signout").addEventListener("click", () => { saveKey(null); S.key = null; showLogin(); });
   $("pause").addEventListener("click", () => {
     S.paused = !S.paused;
     $("pause").textContent = S.paused ? "Resume" : "Pause";
@@ -608,6 +532,5 @@ document.addEventListener("DOMContentLoaded", () => {
   $("client-filter").addEventListener("change", (ev) => { S.filterClient = ev.target.value; renderList(); });
   $("captured-only").addEventListener("change", (ev) => { S.capturedOnly = ev.target.checked; renderList(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
-  const k = loadKey();
-  if (k) signIn(k); else showLogin();
+  start();
 });
